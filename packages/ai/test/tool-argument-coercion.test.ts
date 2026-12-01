@@ -653,6 +653,20 @@ describe("null and empty-string handling", () => {
 		expect(Object.getPrototypeOf(kept)).toBe(Object.prototype);
 		expect("polluted" in kept).toBe(false);
 	});
+
+	it("refuses unknown keys at any depth, naming each path, when refuseUnknownKeys is set", () => {
+		// An MCP call with a misspelled nested field succeeded with the field deleted, so the server never saw it.
+		const schema = closed({ count: num, nested: closed({ inner: str }, []) }, []);
+		const args = { count: "3", nested: { inner: "v", stray: 1 }, extra: true };
+		const message = errorOf(() => run(schema, args, { refuseUnknownKeys: true }));
+		expect(message).toContain("nested/stray: must not be present");
+		expect(message).toContain("extra: must not be present");
+		// Type repairs still apply once no unknown key is left.
+		expect(run(schema, { count: "3", nested: { inner: "v" } }, { refuseUnknownKeys: true })).toEqual({
+			count: 3,
+			nested: { inner: "v" },
+		});
+	});
 });
 
 describe("string|array union (regression: #1788)", () => {

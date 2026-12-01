@@ -75,6 +75,7 @@
 
 ### Fixed
 
+- An MCP tool call with a field the server's schema does not declare, at any depth, now fails with the field's path (`expect/until: must not be present`) instead of running without that field
 - Directory listings from `read` show the size, socket/FIFO type and age of entries modified in the last second, which previously appeared bare
 - Resuming a session that went on in another file opens that newer copy even when its last turn landed in the same millisecond as the original's
 - Moving the selection in `/extensions` is instant again instead of taking seconds per key with many extensions or a slow `~/.aws` filesystem ([#21289](https://github.com/can1357/oh-my-pi/issues/21289))

@@ -1,7 +1,9 @@
+import { validateAgentToolArguments } from "@oh-my-pi/pi-agent-core";
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { CustomToolContext } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools";
+import { CustomToolAdapter } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/wrapper";
 import { MCPTool, type MCPToolDefinition } from "@oh-my-pi/pi-coding-agent/mcp";
 import type { MCPServerConnection } from "@oh-my-pi/pi-coding-agent/mcp/types";
 import { TempDir } from "@oh-my-pi/pi-utils";
@@ -84,6 +86,34 @@ async function expectForwarded(
 }
 
 describe("MCP tool arguments", () => {
+	it("refuses a misspelled nested field instead of dropping it", () => {
+		const inputSchema: MCPToolDefinition["inputSchema"] = {
+			type: "object",
+			properties: {
+				topic: { type: "string" },
+				expect: {
+					type: "object",
+					properties: { reason: { type: "string" }, at: { type: "string" } },
+					required: ["reason"],
+					additionalProperties: false,
+				},
+			},
+			additionalProperties: false,
+		};
+		const tool = new CustomToolAdapter(
+			new MCPTool(createCapturedConnection([]), { name: "describe", inputSchema }),
+			() => unusedContext,
+		);
+		const misspelled = { topic: "x", expect: { reason: "wait", until: "2026-12-02T00:00:00Z" } };
+		expect(() =>
+			validateAgentToolArguments(tool, { type: "toolCall", id: "a", name: tool.name, arguments: misspelled }),
+		).toThrow("expect/until: must not be present");
+		const valid = { topic: "x", expect: { reason: "wait", at: "2026-12-02T00:00:00Z" } };
+		expect(
+			validateAgentToolArguments(tool, { type: "toolCall", id: "b", name: tool.name, arguments: valid }),
+		).toEqual(valid);
+	});
+
 	it("preserves nested required null values", async () => {
 		const payload = { keep: null };
 		await expectForwarded(

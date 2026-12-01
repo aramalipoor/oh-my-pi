@@ -16,7 +16,8 @@ export type ToolArgumentSource = "parsed" | "payload";
  * {@link AgentTool.lenientArgValidation}: a lenient tool keeps unknown root
  * keys its closed schema would heal away, and on a schema mismatch receives its
  * raw arguments minus the internal `__parseError`/`__rawJson` sentinels.
- * Malformed JSON from a provider stream is never lenient.
+ * Malformed JSON from a provider stream is never lenient. A tool with
+ * {@link AgentTool.refuseUnknownArgKeys} fails on unknown keys at any depth.
  *
  * @throws the validation error when the tool is strict or the arguments failed to parse.
  */
@@ -26,7 +27,10 @@ export function validateAgentToolArguments(
 	source: ToolArgumentSource = "parsed",
 ): ToolCall["arguments"] {
 	try {
-		const validated = validateToolArguments(tool, toolCall, { keepUnknownRootKeys: tool.lenientArgValidation });
+		const validated = validateToolArguments(tool, toolCall, {
+			keepUnknownRootKeys: tool.lenientArgValidation,
+			refuseUnknownKeys: tool.refuseUnknownArgKeys,
+		});
 		// Kept unknown root keys must not smuggle the internal sentinels past validation.
 		return tool.lenientArgValidation ? withoutSentinels(validated) : validated;
 	} catch (error) {

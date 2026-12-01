@@ -711,6 +711,7 @@ function normalizeOptionalNullsForSchema(
 	root: unknown = schema,
 	insideContent = false,
 	speculativeUnion = false,
+	refuseUnknownKeys = false,
 ): { value: unknown; changed: boolean } {
 	if (value === null || value === undefined) return { value, changed: false };
 	if (schema === null || typeof schema !== "object") return { value, changed: false };
@@ -734,6 +735,7 @@ function normalizeOptionalNullsForSchema(
 				root,
 				insideContent,
 				speculativeUnion,
+				refuseUnknownKeys,
 			);
 			if (
 				branchMatchesSchema(branch, normalized.value, root) &&
@@ -754,6 +756,7 @@ function normalizeOptionalNullsForSchema(
 				root,
 				insideContent,
 				speculativeUnion || selectedBranch !== branch,
+				refuseUnknownKeys,
 			);
 			if (!normalized.changed) continue;
 
@@ -771,7 +774,15 @@ function normalizeOptionalNullsForSchema(
 			// Diagnose against the enclosing union to retain authoritative vs.
 			// speculative issue provenance, but normalize only this candidate's
 			// branch. Failed candidates never escape to a sibling.
-			const repaired = runCoercionPasses(branchContext, normalized.value, result, isRoot, insideContent);
+			const repaired = runCoercionPasses(
+				branchContext,
+				normalized.value,
+				result,
+				isRoot,
+				insideContent,
+				undefined,
+				refuseUnknownKeys,
+			);
 			if (repaired.result.success && branchMatchesSchema(branch, repaired.args, root)) {
 				return { value: repaired.args, changed: true };
 			}
@@ -789,7 +800,15 @@ function normalizeOptionalNullsForSchema(
 
 	if (Array.isArray(schemaObject.allOf)) {
 		const allOf = normalizeAllOf(schemaObject.allOf, value, (branch, current) =>
-			normalizeOptionalNullsForSchema(branch, current, isRoot, root, insideContent, speculativeUnion),
+			normalizeOptionalNullsForSchema(
+				branch,
+				current,
+				isRoot,
+				root,
+				insideContent,
+				speculativeUnion,
+				refuseUnknownKeys,
+			),
 		);
 		if (allOf.changed) return allOf;
 	}
@@ -800,7 +819,15 @@ function normalizeOptionalNullsForSchema(
 			return { value, changed: false };
 		}
 		return normalizeArrayItems(value, item =>
-			normalizeOptionalNullsForSchema(itemSchema, item, false, root, insideContent, speculativeUnion),
+			normalizeOptionalNullsForSchema(
+				itemSchema,
+				item,
+				false,
+				root,
+				insideContent,
+				speculativeUnion,
+				refuseUnknownKeys,
+			),
 		);
 	}
 
@@ -872,6 +899,7 @@ function normalizeOptionalNullsForSchema(
 			root,
 			insideContent || Object.hasOwn(CONTENT_CARRYING_KEYS, key),
 			speculativeUnion,
+			refuseUnknownKeys,
 		);
 		if (!normalized.changed) continue;
 
@@ -1583,6 +1611,7 @@ interface FlatIssue {
  *    (`additionalProperties: false`), drop that key so re-validation succeeds.
  *    This effectively coerces object schemas to loose semantics recursively.
  *    Dropped root keys are recorded in `droppedRootKeys` when one is supplied.
+ *    `refuseUnknownKeys` skips this repair, so the extra key fails validation.
  *
  * The function is safe and conservative:
  *   - Only processes "type" and "unrecognized" issues
@@ -1594,6 +1623,7 @@ function coerceArgsFromIssues(
 	args: unknown,
 	issues: FlatIssue[],
 	droppedRootKeys?: Map<string, unknown>,
+	refuseUnknownKeys = false,
 ): { value: unknown; changed: boolean } {
 	if (issues.length === 0) return { value: args, changed: false };
 
@@ -1608,7 +1638,7 @@ function coerceArgsFromIssues(
 		// Failed union branches still contribute schema-directed type repairs.
 		// Container-to-string conversion remains enabled for string branches.
 		if (issue.keyword === "unrecognized") {
-			if (issue.unionBranch) continue;
+			if (issue.unionBranch || refuseUnknownKeys) continue;
 			if (droppedRootKeys) {
 				const segments = decodeJsonPointer(issue.instancePath);
 				const dropped = segments.length === 1 ? getValueAtPointer(nextArgs, issue.instancePath) : undefined;
@@ -1962,6 +1992,14 @@ export interface ValidateToolArgumentsOptions {
 	 * fields the model sent rather than run without them.
 	 */
 	keepUnknownRootKeys?: boolean;
+	/**
+	 * Leave keys a closed schema does not declare in place, at any depth, so
+	 * validation fails and names each one instead of the unrecognized-key
+	 * repair deleting it. Set for tools whose schema is another party's
+	 * contract (MCP), so a misspelled field reaches the model as an error
+	 * rather than vanishing from the call. Type repairs still apply.
+	 */
+	refuseUnknownKeys?: boolean;
 }
 
 /**
@@ -2014,7 +2052,16 @@ export function validateToolArguments(
 		changed = true;
 	}
 
-	const initialNormalization = normalizeOptionalNullsForSchema(json, normalizedArgs);
+	const refuseUnknownKeys = options.refuseUnknownKeys === true;
+	const initialNormalization = normalizeOptionalNullsForSchema(
+		json,
+		normalizedArgs,
+		true,
+		json,
+		false,
+		false,
+		refuseUnknownKeys,
+	);
 	if (initialNormalization.changed) {
 		normalizedArgs = initialNormalization.value;
 		changed = true;
@@ -2065,7 +2112,15 @@ export function validateToolArguments(
 	if (result.success) return result.value as ToolCall["arguments"];
 
 	const droppedRootKeys = options.keepUnknownRootKeys ? new Map<string, unknown>() : undefined;
-	const coercionOutcome = runCoercionPasses(ctx, normalizedArgs, result, true, false, droppedRootKeys);
+	const coercionOutcome = runCoercionPasses(
+		ctx,
+		normalizedArgs,
+		result,
+		true,
+		false,
+		droppedRootKeys,
+		refuseUnknownKeys,
+	);
 	normalizedArgs = coercionOutcome.args;
 	changed ||= coercionOutcome.changed;
 	result = coercionOutcome.result;
@@ -2081,7 +2136,15 @@ export function validateToolArguments(
 		changed = true;
 		result = validateContext(ctx, normalizedArgs);
 		if (!result.success) {
-			const healedOutcome = runCoercionPasses(ctx, normalizedArgs, result, true, false, droppedRootKeys);
+			const healedOutcome = runCoercionPasses(
+				ctx,
+				normalizedArgs,
+				result,
+				true,
+				false,
+				droppedRootKeys,
+				refuseUnknownKeys,
+			);
 			normalizedArgs = healedOutcome.args;
 			result = healedOutcome.result;
 		}
@@ -2122,6 +2185,7 @@ function runCoercionPasses(
 	isRoot = true,
 	insideContent = false,
 	droppedRootKeys?: Map<string, unknown>,
+	refuseUnknownKeys = false,
 ): { args: unknown; result: ContextValidationResult; changed: boolean } {
 	const { json } = ctx;
 	const root = ctx.kind === "json" ? (ctx.root ?? json) : json;
@@ -2130,7 +2194,7 @@ function runCoercionPasses(
 	let changed = false;
 	for (let pass = 0; pass < MAX_COERCION_PASSES; pass += 1) {
 		if (result.success) break;
-		const coercion = coerceArgsFromIssues(normalizedArgs, result.flatIssues, droppedRootKeys);
+		const coercion = coerceArgsFromIssues(normalizedArgs, result.flatIssues, droppedRootKeys, refuseUnknownKeys);
 		let passChanged = coercion.changed;
 		normalizedArgs = coercion.value;
 
@@ -2155,6 +2219,7 @@ function runCoercionPasses(
 			root,
 			insideContent,
 			speculativeUnion,
+			refuseUnknownKeys,
 		);
 		if (nullNormalization.changed) {
 			normalizedArgs = nullNormalization.value;

@@ -899,6 +899,11 @@ export class MCPTool implements CustomTool<TSchema, MCPToolDetails> {
 	 * explicit `false`; an omitted flag would leave nothing to preserve.
 	 */
 	readonly strict = false as const;
+	/**
+	 * The server's schema is its contract: a misspelled field must reach the
+	 * model as an error naming it, not vanish while the call succeeds.
+	 */
+	readonly refuseUnknownArgKeys = true;
 	readonly formatApprovalDetails = formatApprovalArguments;
 
 	/** Create MCPTool instances for all tools from an MCP server connection */

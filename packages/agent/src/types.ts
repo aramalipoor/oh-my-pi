@@ -1266,6 +1266,8 @@ export interface AgentTool<
 	speculation?: ToolSpeculationPolicy;
 	/** If true, schema validation errors are non-fatal: raw args are passed to execute() instead of returning an error to the LLM, and unknown root keys a closed schema would drop stay on the args. Malformed argument JSON still returns the parse error. */
 	lenientArgValidation?: boolean;
+	/** If true, a key the closed parameters schema does not declare fails validation with its path, at any depth, instead of being dropped. Type repairs still apply. */
+	refuseUnknownArgKeys?: boolean;
 	/**
 	 * Whether the agent loop may abort this tool mid-execution — or skip it
 	 * before it starts — to deliver a queued steering message. A function
